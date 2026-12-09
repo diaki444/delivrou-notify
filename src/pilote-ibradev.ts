@@ -17,7 +17,7 @@ import { avecMarque, zernioRequest, zernioSepare } from "./zernio.js";
 import { lireCommentaires, type CommentaireQg } from "./qg-commentaires.js";
 import { askGeminiBrut, isGeminiConfigured } from "./gemini.js";
 import { notifier } from "./notifications.js";
-import { motsClesActifs } from "./declencheurs.js";
+import { motsClesActifs, regleDe } from "./declencheurs.js";
 
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(process.cwd(), "auth_info");
 const FICHIER = path.join(AUTH_DIR, "qg", "pilote-ibradev.json");
@@ -103,8 +103,24 @@ export async function passage(): Promise<{ envoyes: number; ignores: number; err
     for (const c of r.commentaires) {
       if (c.repondu || etat.traites[c.commentId]) continue;
       if (c.date && maintenant - Date.parse(c.date) > AGE_MAX_MS) continue;
-      if (mots(c.message)) { etat.traites[c.commentId] = maintenant; continue; } // Zernio s'en charge
       etat.heures = etat.heures.filter((h) => maintenant - h < 3600_000);
+      if (mots(c.message)) {
+        // Facebook : Zernio envoie le message privé et la réponse. TikTok (compte non Business) : Zernio ne voit pas
+        // le commentaire à temps, donc le pilote publie lui-même la réponse publique du mot-clé.
+        const regle = c.plateforme === "tiktok" ? regleDe("ibradev", c.message) : null;
+        if (!regle || !regle.tiktok || !regle.reponsePublique) { etat.traites[c.commentId] = maintenant; continue; }
+        if (etat.heures.length >= MAX_PAR_HEURE) break;
+        etat.traites[c.commentId] = maintenant;
+        const texte = regle.reponsePublique.slice(0, 300);
+        const cle = crypto.createHash("sha1").update(JSON.stringify([c.postId, c.commentId, texte])).digest("hex");
+        const x = await avecMarque("ibradev", () => zernioRequest("POST", `/v1/inbox/comments/${encodeURIComponent(c.postId)}`, { accountId: c.accountId, message: texte, commentId: c.commentId }, { "Idempotency-Key": cle }));
+        etat.heures.push(Date.now());
+        if (x.ok) envoyes++;
+        etat.journal.push({ t: Date.now(), commentId: c.commentId, auteur: c.auteur, message: c.message.slice(0, 200), plateforme: c.plateforme, reponse: `[${regle.nom}] ${texte}`, statut: x.ok ? "envoye" : "echec", prospect: true, erreur: x.ok ? undefined : x.error });
+        notifier("commentaire", `Mot-clé ${regle.nom} sur TikTok · ${c.auteur}`, "Réponse avec le lien de démo envoyée.", "/qg#ibradev");
+        sauver();
+        continue;
+      }
       if (etat.heures.length >= MAX_PAR_HEURE) break;
       const d = await decider(c);
       const base = { t: Date.now(), commentId: c.commentId, auteur: c.auteur, message: c.message.slice(0, 200), plateforme: c.plateforme };
