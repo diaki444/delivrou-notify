@@ -13,6 +13,7 @@
  * une nouvelle semaine ne demande donc aucun redeploiement.
  */
 
+import { semaineIbradevMachineRouter } from "./semaine-ibradev.js";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
@@ -167,6 +168,7 @@ qgRouter.delete("/file/*", requireNotifyKey, (req, res) => {
 // Films animes : le PC de l'equipe vient chercher les films a produire (cle partagee, pas de mot de passe).
 qgRouter.use("/machine/films", requireNotifyKey, filmsMachineRouter);
 qgRouter.use("/machine/affiches", requireNotifyKey, affichesMachineRouter);
+qgRouter.use("/machine/ibradev-semaine", requireNotifyKey, semaineIbradevMachineRouter);
 
 // Icone et manifeste de l'appli installee : le telephone les lit sans etre connecte.
 // Sans eux, l'iPhone garde l'ancienne icone et peut refuser les notifications.

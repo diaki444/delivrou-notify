@@ -280,6 +280,11 @@ export async function askGemini(instruction: string): Promise<{ ok: boolean; tex
  * message court. Le contexte entreprise reste inclus.
  */
 /** Reponse longue et structuree (script de film) : Gemini est tenu de renvoyer du JSON valide. */
+/** JSON strict, sans le contexte Delivrou : pour une autre marque (IbraDev). */
+export async function askGeminiBrut(instruction: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+  return callGemini(instruction, "json");
+}
+
 export async function askGeminiJson(instruction: string): Promise<{ ok: boolean; text?: string; error?: string }> {
   return callGemini(`${COMPANY_CONTEXT}\n\n${instruction}`, "json");
 }

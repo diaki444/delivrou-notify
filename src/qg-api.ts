@@ -63,6 +63,8 @@ import { declencheursRouter } from "./declencheurs.js";
 import { conseilsRouter } from "./conseils.js";
 import { notificationsRouter } from "./notifications.js";
 import { asMarque } from "./zernio.js";
+import { semaineIbradevRouter } from "./semaine-ibradev.js";
+import { piloteIbradevRouter } from "./pilote-ibradev.js";
 import { programmer, lister, annuler, modifierHoraire, verifierDemande, statistiquesPost, type DemandeProgrammation } from "./zernio-publish.js";
 import { otpSecuritySummary } from "./otp.js";
 import { responseStats, pendingChats } from "./metrics.js";
@@ -491,6 +493,8 @@ qgApiRouter.get("/programmer/stats", async (req, res) => {
 
 /** Mots-cles : un commentaire ou un message qui contient un mot declenche une reponse. */
 qgApiRouter.use("/declencheurs", declencheursRouter);
+qgApiRouter.use("/ibradev-semaine", semaineIbradevRouter);
+qgApiRouter.use("/pilote-ibradev", piloteIbradevRouter);
 qgApiRouter.use("/conseils", conseilsRouter);
 qgApiRouter.use("/notifications", notificationsRouter);
 
