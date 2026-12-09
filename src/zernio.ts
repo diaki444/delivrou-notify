@@ -14,7 +14,14 @@
  * tableau de bord, sans acces SSH.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 const API_KEY = process.env.ZERNIO_API_KEY;
+/** Cle d'un second compte Zernio reserve a IbraDev (facultatif). Sans elle, IbraDev partage le compte Delivrou. */
+const API_KEY_IBRADEV = process.env.ZERNIO_API_KEY_IBRADEV;
+const marqueCourante = new AsyncLocalStorage<"delivrou" | "ibradev">();
+/** Cle a utiliser pour l'appel en cours : celle d'IbraDev dans un appel IbraDev, sinon celle de Delivrou. */
+const cle = () => (marqueCourante.getStore() === "ibradev" && API_KEY_IBRADEV ? API_KEY_IBRADEV : API_KEY);
 const BASES = (process.env.ZERNIO_BASE_URL || "https://api.zernio.com,https://zernio.com/api").split(",").map((s) => s.trim()).filter(Boolean);
 const TIMEOUT_MS = Number(process.env.ZERNIO_TIMEOUT_MS || 15000);
 
@@ -34,7 +41,7 @@ async function fetchJson(url: string, query?: Record<string, string>): Promise<{
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(u.toString(), {
-      headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" },
+      headers: { Authorization: `Bearer ${cle()}`, Accept: "application/json" },
       signal: ctrl.signal,
     });
     const text = await res.text();
@@ -56,7 +63,7 @@ async function fetchJson(url: string, query?: Record<string, string>): Promise<{
  * le chemin gagnant.
  */
 async function tryPaths<T>(key: string, paths: string[], query?: Record<string, string>): Promise<ZernioResult<T>> {
-  if (!API_KEY) return { ok: false, error: "ZERNIO_API_KEY non configuree sur le serveur." };
+  if (!cle()) return { ok: false, error: "ZERNIO_API_KEY non configuree sur le serveur." };
 
   const known = resolved.get(key);
   const candidates: string[] = [];
@@ -203,7 +210,7 @@ let writeBase: string | null = null;
  * ne jamais envoyer deux fois une ecriture.
  */
 export async function zernioRequest<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, headers?: Record<string, string>): Promise<ZernioResult<T>> {
-  if (!API_KEY) return { ok: false, error: "ZERNIO_API_KEY non configuree sur le serveur." };
+  if (!cle()) return { ok: false, error: "ZERNIO_API_KEY non configuree sur le serveur." };
   const bases = writeBase ? [writeBase, ...BASES.filter((b) => b !== writeBase)] : BASES;
   let lastError = "Aucune base Zernio n'a repondu.";
   for (const base of bases) {
@@ -213,7 +220,7 @@ export async function zernioRequest<T>(method: "GET" | "POST" | "PUT" | "PATCH" 
     try {
       const res = await fetch(url, {
         method,
-        headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
+        headers: { Authorization: `Bearer ${cle()}`, Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,
       });
@@ -278,8 +285,22 @@ export async function marqueDe(a: ZernioAccount): Promise<Marque> {
   return textes.some((x) => MOTIF_IBRADEV.test(x)) ? "ibradev" : "delivrou";
 }
 
+/** Vrai si IbraDev a son propre compte Zernio (ZERNIO_API_KEY_IBRADEV). */
+export const zernioSepare = () => Boolean(API_KEY_IBRADEV);
+
+/** Execute fn avec la cle Zernio de la marque (utile seulement si IbraDev a son propre compte Zernio). */
+export function avecMarque<T>(marque: Marque, fn: () => Promise<T>): Promise<T> {
+  return marqueCourante.run(marque, fn);
+}
+
 /** Comptes actifs d'une marque, eventuellement pour une seule plateforme. */
 export async function comptesDeMarque(marque: Marque, plateforme?: string): Promise<ZernioResult<ZernioAccount[]>> {
+  // Deux comptes Zernio : chaque cle ne voit que les comptes de sa marque, pas besoin de trier par nom.
+  if (zernioSepare()) {
+    const r = await avecMarque(marque, () => listAccounts());
+    if (!r.ok) return r;
+    return { ok: true, data: r.data.filter((a) => a.isActive !== false && (!plateforme || String(a.platform ?? "").toLowerCase() === plateforme)), via: r.via };
+  }
   const r = await listAccounts();
   if (!r.ok) return r;
   const out: ZernioAccount[] = [];

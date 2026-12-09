@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
-import { zernioRequest, comptesDeMarque, profilDe, asMarque, MARQUES, isZernioConfigured, type Marque } from "./zernio.js";
+import { zernioRequest, comptesDeMarque, profilDe, asMarque, avecMarque, zernioSepare, MARQUES, isZernioConfigured, type Marque } from "./zernio.js";
 import { addSendLogEntry } from "./store.js";
 import { verifierRegles } from "./studio.js";
 import { lister } from "./zernio-publish.js";
@@ -92,7 +92,7 @@ async function comptes(marque: Marque = "delivrou"): Promise<{ ok: true; faceboo
     if (!a) return undefined;
     let profileId = profilDe(a);
     if (!profileId) {
-      const p = await zernioRequest<{ profiles?: Array<{ _id?: string; id?: string }> }>("GET", "/v1/profiles");
+      const p = await avecMarque(marque, () => zernioRequest<{ profiles?: Array<{ _id?: string; id?: string }> }>("GET", "/v1/profiles"));
       const first = p.ok ? p.data?.profiles?.[0] : undefined;
       profileId = String(first?._id ?? first?.id ?? "");
     }
@@ -123,6 +123,9 @@ function corpsZernio(d: Declencheur, reseau: "facebook" | "tiktok", c: CompteZ, 
 }
 
 async function synchroniser(d: Declencheur): Promise<string[]> {
+  return avecMarque(asMarque(d.marque), () => synchroniserIci(d));
+}
+async function synchroniserIci(d: Declencheur): Promise<string[]> {
   const erreurs: string[] = [];
   const voulus = (["facebook", "tiktok"] as const).filter((r) => d.reseaux[r]);
   const c = await comptes(asMarque(d.marque));
@@ -235,8 +238,10 @@ interface StatsZ { triggered?: number; dmsSent?: number; dmsFailed?: number; lin
 async function statsZernio(): Promise<Map<string, StatsZ & { isActive?: boolean }>> {
   const m = new Map<string, StatsZ & { isActive?: boolean }>();
   if (!isZernioConfigured()) return m;
-  const r = await zernioRequest<{ automations?: Array<{ id?: string; isActive?: boolean; stats?: StatsZ }> }>("GET", "/v1/comment-automations");
-  if (r.ok) for (const a of r.data?.automations ?? []) if (a.id) m.set(a.id, { ...(a.stats ?? {}), isActive: a.isActive });
+  for (const marque of zernioSepare() ? MARQUES : (["delivrou"] as Marque[])) {
+    const r = await avecMarque(marque, () => zernioRequest<{ automations?: Array<{ id?: string; isActive?: boolean; stats?: StatsZ }> }>("GET", "/v1/comment-automations"));
+    if (r.ok) for (const a of r.data?.automations ?? []) if (a.id) m.set(a.id, { ...(a.stats ?? {}), isActive: a.isActive });
+  }
   return m;
 }
 
@@ -303,7 +308,7 @@ declencheursRouter.post("/:id/actif", async (req: Request, res: Response) => {
   for (const r of ["facebook", "tiktok"] as const) {
     const id = d.zernio[r];
     if (!id) continue;
-    const x = await zernioRequest("PATCH", `/v1/comment-automations/${encodeURIComponent(id)}`, { isActive: d.actif });
+    const x = await avecMarque(asMarque(d.marque), () => zernioRequest("PATCH", `/v1/comment-automations/${encodeURIComponent(id)}`, { isActive: d.actif }));
     if (!x.ok) avertissements.push(`${r} : ${x.error}`);
   }
   sauver();
@@ -319,7 +324,7 @@ declencheursRouter.post("/:id/supprimer", async (req: Request, res: Response) =>
   for (const r of ["facebook", "tiktok"] as const) {
     const id = d.zernio[r];
     if (!id) continue;
-    const x = await zernioRequest("DELETE", `/v1/comment-automations/${encodeURIComponent(id)}`);
+    const x = await avecMarque(asMarque(d.marque), () => zernioRequest("DELETE", `/v1/comment-automations/${encodeURIComponent(id)}`));
     if (!x.ok && x.status !== 404) avertissements.push(`${r} : ${x.error}`);
   }
   etat.items.splice(i, 1);
@@ -441,7 +446,7 @@ declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
     for (const r of ["facebook", "tiktok"] as const) {
       const id = d.zernio[r];
       if (!id) continue;
-      const x = await zernioRequest<{ logs?: Array<Record<string, unknown>> }>("GET", `/v1/comment-automations/${encodeURIComponent(id)}/logs?limit=10`);
+      const x = await avecMarque(asMarque(d.marque), () => zernioRequest<{ logs?: Array<Record<string, unknown>> }>("GET", `/v1/comment-automations/${encodeURIComponent(id)}/logs?limit=10`));
       if (!x.ok) continue;
       for (const l of x.data?.logs ?? []) {
         entrees.push({ t: Date.parse(String(l.createdAt ?? "")) || 0, reseau: r, declencheur: d.nom, qui: String(l.commenterName ?? l.commenterUsername ?? "Quelqu'un"), texte: String(l.commentText ?? ""), statut: String(l.status ?? ""), erreur: l.error ? String(l.error) : undefined });

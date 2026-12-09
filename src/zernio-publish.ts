@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { comptesDeMarque, zernioRequest, type Marque, type ZernioAccount } from "./zernio.js";
+import { avecMarque, comptesDeMarque, zernioRequest, type Marque, type ZernioAccount } from "./zernio.js";
 
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(process.cwd(), "auth_info");
 const QG_DIR = path.join(AUTH_DIR, "qg");
@@ -158,7 +158,7 @@ async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<Re
 
 export async function programmer(d: DemandeProgrammation): Promise<ResultatReseau[]> {
   const out: ResultatReseau[] = [];
-  for (const reseau of d.reseaux) out.push(await programmerUn(d, reseau));
+  for (const reseau of d.reseaux) out.push(await avecMarque(d.marque ?? "delivrou", () => programmerUn(d, reseau)));
   return out;
 }
 
