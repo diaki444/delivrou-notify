@@ -7,7 +7,8 @@
 
 import crypto from "node:crypto";
 import express from "express";
-import { zernioRequest } from "./zernio.js";
+import { zernioRequest, marqueActive } from "./zernio.js";
+import { decider as deciderIbradev } from "./pilote-ibradev.js";
 import { askGemini, isGeminiConfigured } from "./gemini.js";
 
 export const commentairesRouter = express.Router();
@@ -109,6 +110,13 @@ commentairesRouter.post("/suggestion", async (req, res) => {
   }
   if (!isGeminiConfigured()) {
     res.status(503).json({ ok: false, error: "L'IA n'est pas configurée sur le serveur (GEMINI_API_KEY)." });
+    return;
+  }
+  // Projet IbraDev : memes regles que le pilote automatique (apps, pas de colis).
+  if (marqueActive() === "ibradev") {
+    const d = await deciderIbradev({ postTitre: String(b.postTitre ?? "").slice(0, 120), plateforme: String(b.plateforme ?? "facebook"), auteur: String(b.auteur ?? "un internaute").slice(0, 40), message });
+    if ("erreur" in d) { res.status(502).json({ ok: false, error: d.erreur }); return; }
+    res.json({ ok: true, texte: d.ignorer ? "" : d.reponse, sansReponse: d.ignorer });
     return;
   }
   const r = await askGemini(

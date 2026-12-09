@@ -449,7 +449,9 @@ declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
   res.set("Cache-Control", "no-store");
   charger();
   const entrees: Array<{ t: number; reseau: string; declencheur: string; qui: string; texte: string; statut: string; erreur?: string }> = [];
+  const projet = marqueActive();
   for (const d of etat.items) {
+    if (asMarque(d.marque) !== projet) continue; // seulement le projet ouvert dans le QG
     for (const r of ["facebook", "tiktok"] as const) {
       const id = d.zernio[r];
       if (!id) continue;
@@ -460,7 +462,7 @@ declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
       }
     }
   }
-  for (const w of etat.journalWa) entrees.push({ t: w.t, reseau: "whatsapp", declencheur: w.declencheur, qui: w.contact, texte: "", statut: w.statut === "envoye" ? "sent" : "failed", erreur: w.erreur });
+  if (projet === "delivrou") for (const w of etat.journalWa) entrees.push({ t: w.t, reseau: "whatsapp", declencheur: w.declencheur, qui: w.contact, texte: "", statut: w.statut === "envoye" ? "sent" : "failed", erreur: w.erreur });
   entrees.sort((a, b) => b.t - a.t);
   res.json({ ok: true, entrees: entrees.slice(0, 40) });
 });
