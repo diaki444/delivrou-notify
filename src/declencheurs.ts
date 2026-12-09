@@ -448,7 +448,7 @@ declencheursRouter.get("/publications", async (_req: Request, res: Response) => 
 declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
   res.set("Cache-Control", "no-store");
   charger();
-  const entrees: Array<{ t: number; reseau: string; declencheur: string; qui: string; texte: string; statut: string; erreur?: string }> = [];
+  const entrees: Array<{ t: number; reseau: string; declencheur: string; qui: string; texte: string; statut: string; erreur?: string; reponsePublique?: string | null }> = [];
   const projet = marqueActive();
   for (const d of etat.items) {
     if (asMarque(d.marque) !== projet) continue; // seulement le projet ouvert dans le QG
@@ -458,7 +458,7 @@ declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
       const x = await avecMarque(asMarque(d.marque), () => zernioRequest<{ logs?: Array<Record<string, unknown>> }>("GET", `/v1/comment-automations/${encodeURIComponent(id)}/logs?limit=10`));
       if (!x.ok) continue;
       for (const l of x.data?.logs ?? []) {
-        entrees.push({ t: Date.parse(String(l.createdAt ?? "")) || 0, reseau: r, declencheur: d.nom, qui: String(l.commenterName ?? l.commenterUsername ?? "Quelqu'un"), texte: String(l.commentText ?? ""), statut: String(l.status ?? ""), erreur: l.error ? String(l.error) : undefined });
+        entrees.push({ t: Date.parse(String(l.createdAt ?? "")) || 0, reseau: r, declencheur: d.nom, qui: String(l.commenterName ?? l.commenterUsername ?? "Quelqu'un"), texte: String(l.commentText ?? ""), statut: String(l.status ?? ""), erreur: [l.error, l.commentReplyError].filter(Boolean).map(String).join(" · ") || undefined, reponsePublique: l.commentReplyStatus ? String(l.commentReplyStatus) : null });
       }
     }
   }
