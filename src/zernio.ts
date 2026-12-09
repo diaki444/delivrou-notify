@@ -289,6 +289,14 @@ export async function marqueDe(a: ZernioAccount): Promise<Marque> {
 export const zernioSepare = () => Boolean(API_KEY_IBRADEV);
 
 /** Execute fn avec la cle Zernio de la marque (utile seulement si IbraDev a son propre compte Zernio). */
+/** Projet du QG pour la requete en cours (Delivrou si rien n'est precise). */
+export const marqueActive = (): Marque => marqueCourante.getStore() ?? "delivrou";
+
+/** Middleware : le QG envoie l'en-tete x-qg-projet ; toute la requete utilise alors la cle Zernio de ce projet. */
+export function projetMiddleware(req: { header(n: string): string | undefined }, _res: unknown, next: () => void): void {
+  marqueCourante.run(asMarque(req.header("x-qg-projet")), next);
+}
+
 export function avecMarque<T>(marque: Marque, fn: () => Promise<T>): Promise<T> {
   return marqueCourante.run(marque, fn);
 }

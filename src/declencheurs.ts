@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
-import { zernioRequest, comptesDeMarque, profilDe, asMarque, avecMarque, zernioSepare, MARQUES, isZernioConfigured, type Marque } from "./zernio.js";
+import { zernioRequest, comptesDeMarque, profilDe, asMarque, avecMarque, marqueActive, zernioSepare, MARQUES, isZernioConfigured, type Marque } from "./zernio.js";
 import { addSendLogEntry } from "./store.js";
 import { verifierRegles } from "./studio.js";
 import { lister } from "./zernio-publish.js";
@@ -168,7 +168,7 @@ function valider(b: unknown, existant?: Declencheur): { ok: true; d: Declencheur
     .map((x) => ({ titre: t((x as Record<string, unknown>)?.titre, 20), url: t((x as Record<string, unknown>)?.url, 400) }))
     .filter((x) => x.titre && /^https?:\/\//i.test(x.url));
   const r = (o.reseaux ?? {}) as Record<string, unknown>;
-  const marque = o.marque === undefined ? asMarque(existant?.marque) : asMarque(o.marque);
+  const marque = o.marque !== undefined ? asMarque(o.marque) : existant ? asMarque(existant.marque) : marqueActive();
   // Le numéro WhatsApp branché sur ce serveur est celui de Delivrou : pas de réponse WhatsApp pour IbraDev.
   const reseaux: Record<Reseau, boolean> = { facebook: Boolean(r.facebook), tiktok: Boolean(r.tiktok), whatsapp: marque === "delivrou" && Boolean(r.whatsapp) };
   if (!nom) return { ok: false, erreur: "Donne un nom à ce mot-clé." };
