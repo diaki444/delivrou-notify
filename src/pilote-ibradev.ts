@@ -67,7 +67,7 @@ function sauver() {
 
 export const piloteDisponible = () => zernioSepare() && isGeminiConfigured();
 
-async function decider(c: CommentaireQg): Promise<{ ignorer: boolean; reponse: string; prospect: boolean } | { erreur: string }> {
+export async function decider(c: Pick<CommentaireQg, "postTitre" | "plateforme" | "auteur" | "message">): Promise<{ ignorer: boolean; reponse: string; prospect: boolean } | { erreur: string }> {
   const r = await askGeminiBrut(`${REGLES}
 
 Publication : « ${c.postTitre} » (${c.plateforme}).
