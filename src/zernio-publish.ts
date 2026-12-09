@@ -35,6 +35,20 @@ export interface DemandeProgrammation {
   tiktokMode: ModeTikTok;
   /** Marque dont on utilise les comptes (Delivrou par defaut). */
   marque?: Marque;
+  /** Plusieurs images (carrousel) : remplace facebookFile/tiktokFile quand il est donne. */
+  fichiers?: string[];
+}
+
+/** Fuseau de chaque marque : Conakry (GMT) pour Delivrou, Bruxelles pour IbraDev. */
+const FUSEAU: Record<Marque, string> = { delivrou: TIMEZONE, ibradev: "Europe/Brussels" };
+
+/** Heure locale de la marque -> instant UTC (gere l'heure d'ete de Bruxelles). */
+export function instantUtc(date: string, heure: string, marque: Marque = "delivrou"): number {
+  const naif = Date.parse(`${date}T${heure}:00Z`);
+  if (!Number.isFinite(naif) || marque === "delivrou") return naif;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: FUSEAU[marque], hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(naif)).map((p) => [p.type, p.value]));
+  const vu = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
+  return naif - (vu - naif);
 }
 
 export interface ResultatReseau {
@@ -92,7 +106,7 @@ async function trouverCompte(plateforme: string, marque: Marque = "delivrou"): P
 /** Verifie la demande et renvoie un message d'erreur, ou null si tout est bon. */
 export function verifierDemande(d: DemandeProgrammation, maintenant = Date.now()): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date) || !/^\d{2}:\d{2}$/.test(d.heure)) return "Date ou heure illisible.";
-  const quand = Date.parse(`${d.date}T${d.heure}:00Z`);
+  const quand = instantUtc(d.date, d.heure, d.marque);
   if (!Number.isFinite(quand)) return "Date ou heure illisible.";
   if (quand < maintenant + MIN_LEAD_MS) return "L'heure est deja passee (ou dans moins de 5 minutes) : Zernio publierait tout de suite. Reportez le post d'abord.";
   if (!Array.isArray(d.reseaux) || d.reseaux.length === 0) return "Aucun reseau choisi.";
@@ -119,25 +133,31 @@ async function supprimerAnciens(qgId: string, reseau: Reseau): Promise<string | 
 async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<ResultatReseau> {
   const plateforme = PLATEFORME[reseau];
   const rel = reseau === "fb" ? d.facebookFile : d.tiktokFile || d.facebookFile;
-  const full = rel ? resoudreFichier(rel) : null;
-  if (!full) return { reseau, ok: false, erreur: "Fichier du post introuvable sur le serveur." };
+  const liste = d.fichiers?.length && reseau !== "story" ? d.fichiers : rel ? [rel] : [];
+  const fulls = liste.map((x) => resoudreFichier(x));
+  if (!fulls.length || fulls.some((x) => !x)) return { reseau, ok: false, erreur: "Fichier du post introuvable sur le serveur." };
 
   const nettoyage = await supprimerAnciens(d.id, reseau);
   if (nettoyage) return { reseau, ok: false, erreur: "Impossible de remplacer l'ancienne programmation : " + nettoyage };
 
   const compte = await trouverCompte(plateforme, d.marque);
   if (!compte.ok) return { reseau, ok: false, erreur: compte.erreur };
-  const media = await televerser(full);
-  if (!media.ok) return { reseau, ok: false, erreur: media.erreur };
+  const medias: Array<{ url: string; mime: string }> = [];
+  for (const full of fulls) {
+    const m = await televerser(full!);
+    if (!m.ok) return { reseau, ok: false, erreur: m.erreur };
+    medias.push(m);
+  }
+  const media = medias[0];
 
   // Facebook n'affiche pas de legende sur une story : le message doit etre dans l'image.
   const texte = reseau === "story" ? "" : (reseau === "tt" ? d.tiktok : d.facebook) || "";
   const corps: Record<string, unknown> = {
     content: texte,
-    mediaItems: [{ type: media.mime.startsWith("video/") ? "video" : "image", url: media.url }],
+    mediaItems: medias.map((m) => ({ type: m.mime.startsWith("video/") ? "video" : "image", url: m.url })),
     platforms: [{ platform: plateforme, accountId: compte.compte.id, ...(reseau === "story" ? { platformSpecificData: { contentType: "story" } } : {}) }],
-    scheduledFor: `${d.date}T${d.heure}:00Z`,
-    timezone: TIMEZONE,
+    scheduledFor: new Date(instantUtc(d.date, d.heure, d.marque)).toISOString(),
+    timezone: FUSEAU[d.marque ?? "delivrou"],
     metadata: { qgId: d.id, qgReseau: reseau },
   };
   if (reseau === "tt") {
@@ -150,7 +170,7 @@ async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<Re
   }
 
   // Meme post, meme contenu, meme heure = meme cle : un double clic ne programme pas deux fois.
-  const cle = crypto.createHash("sha1").update(JSON.stringify([d.id, reseau, d.date, d.heure, rel, texte, d.tiktokMode])).digest("hex");
+  const cle = crypto.createHash("sha1").update(JSON.stringify([d.id, reseau, d.date, d.heure, liste, texte, d.tiktokMode])).digest("hex");
   const r = await zernioRequest<{ post?: { _id?: string; status?: string } }>("POST", "/v1/posts", corps, { "Idempotency-Key": cle });
   if (!r.ok) return { reseau, ok: false, erreur: r.error };
   return { reseau, ok: true, postId: r.data?.post?._id, statut: r.data?.post?.status };

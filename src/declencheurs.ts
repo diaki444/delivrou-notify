@@ -198,6 +198,13 @@ function valider(b: unknown, existant?: Declencheur): { ok: true; d: Declencheur
   return { ok: true, d };
 }
 
+/** Teste si un texte contient un mot-clé actif de la marque (Zernio y répond déjà). */
+export function motsClesActifs(marque: Marque): (texte: string) => boolean {
+  charger();
+  const actifs = etat.items.filter((x) => x.actif && asMarque(x.marque) === marque);
+  return (texte) => actifs.some((d) => correspond(d, texte));
+}
+
 // ---------- WhatsApp ----------
 const dormir = (ms: number) => new Promise((res) => setTimeout(res, ms));
 /** Appelé pour chaque message reçu : répond une fois par personne et par mot-clé toutes les 24 h. */
