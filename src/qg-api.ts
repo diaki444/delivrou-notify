@@ -62,6 +62,7 @@ import { commentairesRouter } from "./qg-commentaires.js";
 import { declencheursRouter } from "./declencheurs.js";
 import { conseilsRouter } from "./conseils.js";
 import { notificationsRouter } from "./notifications.js";
+import { asMarque } from "./zernio.js";
 import { programmer, lister, annuler, modifierHoraire, verifierDemande, statistiquesPost, type DemandeProgrammation } from "./zernio-publish.js";
 import { otpSecuritySummary } from "./otp.js";
 import { responseStats, pendingChats } from "./metrics.js";
@@ -431,6 +432,7 @@ qgApiRouter.post("/programmer", async (req, res) => {
     heure: str(b.heure),
     reseaux: Array.isArray(b.reseaux) ? (b.reseaux as DemandeProgrammation["reseaux"]) : [],
     type: b.type === "video" ? "video" : "image",
+    marque: asMarque(b.marque),
     facebookFile: str(b.facebookFile) || null,
     tiktokFile: str(b.tiktokFile) || null,
     facebook: str(b.facebook),

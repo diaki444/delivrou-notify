@@ -242,3 +242,51 @@ export async function zernioRequest<T>(method: "GET" | "POST" | "PUT" | "PATCH" 
   }
   return { ok: false, error: lastError };
 }
+
+// ───────────── Marques : un meme compte Zernio sert Delivrou et IbraDev ─────────────
+
+export type Marque = "delivrou" | "ibradev";
+export const MARQUES: Marque[] = ["delivrou", "ibradev"];
+export const asMarque = (v: unknown): Marque => (v === "ibradev" ? "ibradev" : "delivrou");
+
+/** Motif qui reconnait un compte IbraDev (nom du profil Zernio, nom ou pseudo du compte). */
+const MOTIF_IBRADEV = process.env.ZERNIO_MOTIF_IBRADEV ? new RegExp(process.env.ZERNIO_MOTIF_IBRADEV, "i") : /ibra[\s._-]?dev/i;
+
+let nomsProfils: { t: number; m: Map<string, string> } | null = null;
+async function profils(): Promise<Map<string, string>> {
+  if (nomsProfils && Date.now() - nomsProfils.t < 10 * 60_000) return nomsProfils.m;
+  const m = new Map<string, string>();
+  const r = await zernioRequest<{ profiles?: Array<{ _id?: string; id?: string; name?: string }> }>("GET", "/v1/profiles");
+  if (r.ok) for (const p of r.data?.profiles ?? []) m.set(String(p._id ?? p.id ?? ""), String(p.name ?? ""));
+  nomsProfils = { t: Date.now(), m };
+  return m;
+}
+
+/** Identifiant du profil Zernio d'un compte (champ texte ou objet peuple). */
+export function profilDe(a: ZernioAccount): string {
+  const p = (a as Record<string, unknown>).profileId;
+  if (typeof p === "string") return p;
+  if (p && typeof p === "object") { const o = p as Record<string, unknown>; return String(o._id ?? o.id ?? ""); }
+  return "";
+}
+
+/** A quelle marque appartient un compte : IbraDev si son profil ou son nom contient « ibradev » (ou ibra-dev, ibra dev), sinon Delivrou. */
+export async function marqueDe(a: ZernioAccount): Promise<Marque> {
+  const p = (a as Record<string, unknown>).profileId;
+  const nomProfil = p && typeof p === "object" ? String((p as Record<string, unknown>).name ?? "") : (await profils()).get(profilDe(a)) ?? "";
+  const textes = [nomProfil, a.name, a.username, (a as Record<string, unknown>).displayName].map((x) => String(x ?? ""));
+  return textes.some((x) => MOTIF_IBRADEV.test(x)) ? "ibradev" : "delivrou";
+}
+
+/** Comptes actifs d'une marque, eventuellement pour une seule plateforme. */
+export async function comptesDeMarque(marque: Marque, plateforme?: string): Promise<ZernioResult<ZernioAccount[]>> {
+  const r = await listAccounts();
+  if (!r.ok) return r;
+  const out: ZernioAccount[] = [];
+  for (const a of r.data) {
+    if (a.isActive === false) continue;
+    if (plateforme && String(a.platform ?? "").toLowerCase() !== plateforme) continue;
+    if ((await marqueDe(a)) === marque) out.push(a);
+  }
+  return { ok: true, data: out, via: r.via };
+}

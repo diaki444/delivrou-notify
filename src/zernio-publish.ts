@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { listAccounts, zernioRequest, type ZernioAccount } from "./zernio.js";
+import { comptesDeMarque, zernioRequest, type Marque, type ZernioAccount } from "./zernio.js";
 
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(process.cwd(), "auth_info");
 const QG_DIR = path.join(AUTH_DIR, "qg");
@@ -33,6 +33,8 @@ export interface DemandeProgrammation {
   facebook: string;
   tiktok: string;
   tiktokMode: ModeTikTok;
+  /** Marque dont on utilise les comptes (Delivrou par defaut). */
+  marque?: Marque;
 }
 
 export interface ResultatReseau {
@@ -79,11 +81,11 @@ async function televerser(full: string): Promise<{ ok: true; url: string; mime: 
   return { ok: true, url: publicUrl, mime };
 }
 
-async function trouverCompte(plateforme: string): Promise<{ ok: true; compte: ZernioAccount } | { ok: false; erreur: string }> {
-  const r = await listAccounts();
+async function trouverCompte(plateforme: string, marque: Marque = "delivrou"): Promise<{ ok: true; compte: ZernioAccount } | { ok: false; erreur: string }> {
+  const r = await comptesDeMarque(marque, plateforme);
   if (!r.ok) return { ok: false, erreur: r.error };
-  const candidats = r.data.filter((a) => String(a.platform ?? "").toLowerCase() === plateforme && a.isActive !== false);
-  if (candidats.length === 0) return { ok: false, erreur: `Aucun compte ${plateforme} connecte dans Zernio.` };
+  const candidats = r.data;
+  if (candidats.length === 0) return { ok: false, erreur: `Aucun compte ${plateforme} ${marque === "ibradev" ? "IbraDev" : "Delivrou"} connecte dans Zernio.` };
   return { ok: true, compte: candidats[0] };
 }
 
@@ -123,7 +125,7 @@ async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<Re
   const nettoyage = await supprimerAnciens(d.id, reseau);
   if (nettoyage) return { reseau, ok: false, erreur: "Impossible de remplacer l'ancienne programmation : " + nettoyage };
 
-  const compte = await trouverCompte(plateforme);
+  const compte = await trouverCompte(plateforme, d.marque);
   if (!compte.ok) return { reseau, ok: false, erreur: compte.erreur };
   const media = await televerser(full);
   if (!media.ok) return { reseau, ok: false, erreur: media.erreur };
