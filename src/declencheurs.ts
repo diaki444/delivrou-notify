@@ -12,7 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import express, { type Request, type Response } from "express";
-import { zernioRequest, listAccounts, isZernioConfigured, type ZernioAccount } from "./zernio.js";
+import { zernioRequest, comptesDeMarque, profilDe, asMarque, avecMarque, zernioSepare, MARQUES, isZernioConfigured, type Marque } from "./zernio.js";
 import { addSendLogEntry } from "./store.js";
 import { verifierRegles } from "./studio.js";
 import { lister } from "./zernio-publish.js";
@@ -29,6 +29,8 @@ interface Bouton { titre: string; url: string }
 interface PostLie { qgId: string; titre: string; ids: { facebook?: string; tiktok?: string } }
 interface Declencheur {
   id: string;
+  /** Delivrou ou IbraDev : decide quels comptes Facebook/TikTok repondent. Absent = Delivrou. */
+  marque?: Marque;
   nom: string;
   motsCles: string[];
   mode: Mode;
@@ -81,22 +83,16 @@ export function correspond(d: Pick<Declencheur, "motsCles" | "mode">, texte: str
 
 // ---------- Zernio ----------
 interface CompteZ { id: string; profileId: string; username: string }
-function profilDe(a: ZernioAccount): string {
-  const p = (a as Record<string, unknown>).profileId;
-  if (typeof p === "string") return p;
-  if (p && typeof p === "object") { const o = p as Record<string, unknown>; return String(o._id ?? o.id ?? ""); }
-  return "";
-}
-async function comptes(): Promise<{ ok: true; facebook?: CompteZ; tiktok?: CompteZ } | { ok: false; erreur: string }> {
+async function comptes(marque: Marque = "delivrou"): Promise<{ ok: true; facebook?: CompteZ; tiktok?: CompteZ } | { ok: false; erreur: string }> {
   if (!isZernioConfigured()) return { ok: false, erreur: "Zernio n'est pas relié au serveur (ZERNIO_API_KEY)." };
-  const r = await listAccounts();
+  const r = await comptesDeMarque(marque);
   if (!r.ok) return { ok: false, erreur: r.error };
   const un = async (plateforme: string): Promise<CompteZ | undefined> => {
-    const a = r.data.find((x) => String(x.platform ?? "").toLowerCase() === plateforme && x.isActive !== false);
+    const a = r.data.find((x) => String(x.platform ?? "").toLowerCase() === plateforme);
     if (!a) return undefined;
     let profileId = profilDe(a);
     if (!profileId) {
-      const p = await zernioRequest<{ profiles?: Array<{ _id?: string; id?: string }> }>("GET", "/v1/profiles");
+      const p = await avecMarque(marque, () => zernioRequest<{ profiles?: Array<{ _id?: string; id?: string }> }>("GET", "/v1/profiles"));
       const first = p.ok ? p.data?.profiles?.[0] : undefined;
       profileId = String(first?._id ?? first?.id ?? "");
     }
@@ -108,7 +104,7 @@ async function comptes(): Promise<{ ok: true; facebook?: CompteZ; tiktok?: Compt
 function corpsZernio(d: Declencheur, reseau: "facebook" | "tiktok", c: CompteZ, creation: boolean): Record<string, unknown> {
   const mode = d.mode === "mot" ? "word" : d.mode;
   const corps: Record<string, unknown> = {
-    name: `QG · ${d.nom} · ${reseau === "facebook" ? "Facebook" : "TikTok"}`,
+    name: `QG · ${d.marque === "ibradev" ? "IbraDev · " : ""}${d.nom} · ${reseau === "facebook" ? "Facebook" : "TikTok"}`,
     keywords: d.motsCles,
     matchMode: mode,
     repeatPolicy: { mode: "once" },
@@ -127,9 +123,12 @@ function corpsZernio(d: Declencheur, reseau: "facebook" | "tiktok", c: CompteZ, 
 }
 
 async function synchroniser(d: Declencheur): Promise<string[]> {
+  return avecMarque(asMarque(d.marque), () => synchroniserIci(d));
+}
+async function synchroniserIci(d: Declencheur): Promise<string[]> {
   const erreurs: string[] = [];
   const voulus = (["facebook", "tiktok"] as const).filter((r) => d.reseaux[r]);
-  const c = await comptes();
+  const c = await comptes(asMarque(d.marque));
   for (const r of ["facebook", "tiktok"] as const) {
     const existant = d.zernio[r];
     if (!d.reseaux[r]) {
@@ -142,7 +141,7 @@ async function synchroniser(d: Declencheur): Promise<string[]> {
     if (!voulus.includes(r)) continue;
     if (!c.ok) { erreurs.push(c.erreur); break; }
     const compte = c[r];
-    if (!compte) { erreurs.push(`Aucun compte ${r === "facebook" ? "Facebook" : "TikTok"} relié à Zernio.`); continue; }
+    if (!compte) { erreurs.push(`Aucun compte ${r === "facebook" ? "Facebook" : "TikTok"} ${d.marque === "ibradev" ? "IbraDev" : "Delivrou"} relié à Zernio.`); continue; }
     if (!compte.profileId) { erreurs.push("Profil Zernio introuvable."); continue; }
     if (existant) {
       const x = await zernioRequest<{ automation?: { id?: string } }>("PATCH", `/v1/comment-automations/${encodeURIComponent(existant)}`, corpsZernio(d, r, compte, false));
@@ -169,14 +168,17 @@ function valider(b: unknown, existant?: Declencheur): { ok: true; d: Declencheur
     .map((x) => ({ titre: t((x as Record<string, unknown>)?.titre, 20), url: t((x as Record<string, unknown>)?.url, 400) }))
     .filter((x) => x.titre && /^https?:\/\//i.test(x.url));
   const r = (o.reseaux ?? {}) as Record<string, unknown>;
-  const reseaux: Record<Reseau, boolean> = { facebook: Boolean(r.facebook), tiktok: Boolean(r.tiktok), whatsapp: Boolean(r.whatsapp) };
+  const marque = o.marque === undefined ? asMarque(existant?.marque) : asMarque(o.marque);
+  // Le numéro WhatsApp branché sur ce serveur est celui de Delivrou : pas de réponse WhatsApp pour IbraDev.
+  const reseaux: Record<Reseau, boolean> = { facebook: Boolean(r.facebook), tiktok: Boolean(r.tiktok), whatsapp: marque === "delivrou" && Boolean(r.whatsapp) };
   if (!nom) return { ok: false, erreur: "Donne un nom à ce mot-clé." };
   if (!motsCles.length) return { ok: false, erreur: "Écris au moins un mot déclencheur." };
   if (!reseaux.facebook && !reseaux.tiktok && !reseaux.whatsapp) return { ok: false, erreur: "Choisis au moins un réseau." };
   if ((reseaux.facebook || reseaux.whatsapp) && !messagePrive) return { ok: false, erreur: "Écris le message privé qui sera envoyé." };
   if (reseaux.tiktok && !reponsePublique) return { ok: false, erreur: "TikTok n'a pas de messages privés : écris la réponse publique sous le commentaire." };
   if (reseaux.facebook && boutons.length && messagePrive.length > 640) return { ok: false, erreur: "Avec des boutons, le message privé fait 640 caractères au maximum." };
-  const alertes = verifierRegles(messagePrive, reponsePublique);
+  // Les règles de marque (colis seulement, pas de prix…) ne valent que pour Delivrou.
+  const alertes = marque === "delivrou" ? verifierRegles(messagePrive, reponsePublique) : [];
   if (alertes.length) return { ok: false, erreur: alertes[0] };
   const post = ((): PostLie | null => {
     const p = (o.post ?? null) as Record<string, unknown> | null;
@@ -186,6 +188,7 @@ function valider(b: unknown, existant?: Declencheur): { ok: true; d: Declencheur
   })();
   const d: Declencheur = {
     id: existant?.id ?? crypto.randomBytes(6).toString("hex"),
+    marque,
     nom, motsCles, mode, messagePrive, reponsePublique, boutons, reseaux, post,
     actif: o.actif === undefined ? existant?.actif ?? true : Boolean(o.actif),
     cree: existant?.cree ?? new Date().toISOString(),
@@ -201,7 +204,7 @@ const dormir = (ms: number) => new Promise((res) => setTimeout(res, ms));
 export async function traiterMessageWhatsapp(jid: string, texte: string, nom: string | undefined, envoyer: (jid: string, texte: string) => Promise<void>): Promise<void> {
   if (jid.endsWith("@g.us") || jid === "status@broadcast" || texte.startsWith("[message non-texte]")) return;
   charger();
-  const d = etat.items.find((x) => x.actif && x.reseaux.whatsapp && !x.post && correspond(x, texte));
+  const d = etat.items.find((x) => x.actif && x.reseaux.whatsapp && asMarque(x.marque) === "delivrou" && !x.post && correspond(x, texte));
   if (!d) return;
   const maintenant = Date.now();
   const cle = `${jid}|${d.id}`;
@@ -235,16 +238,20 @@ interface StatsZ { triggered?: number; dmsSent?: number; dmsFailed?: number; lin
 async function statsZernio(): Promise<Map<string, StatsZ & { isActive?: boolean }>> {
   const m = new Map<string, StatsZ & { isActive?: boolean }>();
   if (!isZernioConfigured()) return m;
-  const r = await zernioRequest<{ automations?: Array<{ id?: string; isActive?: boolean; stats?: StatsZ }> }>("GET", "/v1/comment-automations");
-  if (r.ok) for (const a of r.data?.automations ?? []) if (a.id) m.set(a.id, { ...(a.stats ?? {}), isActive: a.isActive });
+  for (const marque of zernioSepare() ? MARQUES : (["delivrou"] as Marque[])) {
+    const r = await avecMarque(marque, () => zernioRequest<{ automations?: Array<{ id?: string; isActive?: boolean; stats?: StatsZ }> }>("GET", "/v1/comment-automations"));
+    if (r.ok) for (const a of r.data?.automations ?? []) if (a.id) m.set(a.id, { ...(a.stats ?? {}), isActive: a.isActive });
+  }
   return m;
 }
 
 declencheursRouter.get("/", async (_req: Request, res: Response) => {
   res.set("Cache-Control", "no-store");
   charger();
-  const [c, st] = await Promise.all([comptes(), statsZernio()]);
+  const [cs, st] = await Promise.all([Promise.all(MARQUES.map((m) => comptes(m))), statsZernio()]);
+  const c = cs[0];
   const items = etat.items.map((d) => {
+    d = { ...d, marque: asMarque(d.marque) };
     const zs = (["facebook", "tiktok"] as const).map((r) => (d.zernio[r] ? st.get(d.zernio[r]!) : undefined));
     const somme = (k: keyof StatsZ) => zs.reduce((a, s) => a + (Number(s?.[k]) || 0), 0);
     return {
@@ -261,6 +268,10 @@ declencheursRouter.get("/", async (_req: Request, res: Response) => {
   res.json({
     ok: true,
     zernio: c.ok ? { ok: true, facebook: c.facebook ? { username: c.facebook.username } : null, tiktok: c.tiktok ? { username: c.tiktok.username } : null } : { ok: false, erreur: c.erreur },
+    marques: Object.fromEntries(MARQUES.map((m, i) => {
+      const x = cs[i];
+      return [m, x.ok ? { ok: true, facebook: x.facebook ? { username: x.facebook.username } : null, tiktok: x.tiktok ? { username: x.tiktok.username } : null } : { ok: false, erreur: x.erreur }];
+    })),
     items,
   });
 });
@@ -297,7 +308,7 @@ declencheursRouter.post("/:id/actif", async (req: Request, res: Response) => {
   for (const r of ["facebook", "tiktok"] as const) {
     const id = d.zernio[r];
     if (!id) continue;
-    const x = await zernioRequest("PATCH", `/v1/comment-automations/${encodeURIComponent(id)}`, { isActive: d.actif });
+    const x = await avecMarque(asMarque(d.marque), () => zernioRequest("PATCH", `/v1/comment-automations/${encodeURIComponent(id)}`, { isActive: d.actif }));
     if (!x.ok) avertissements.push(`${r} : ${x.error}`);
   }
   sauver();
@@ -313,7 +324,7 @@ declencheursRouter.post("/:id/supprimer", async (req: Request, res: Response) =>
   for (const r of ["facebook", "tiktok"] as const) {
     const id = d.zernio[r];
     if (!id) continue;
-    const x = await zernioRequest("DELETE", `/v1/comment-automations/${encodeURIComponent(id)}`);
+    const x = await avecMarque(asMarque(d.marque), () => zernioRequest("DELETE", `/v1/comment-automations/${encodeURIComponent(id)}`));
     if (!x.ok && x.status !== 404) avertissements.push(`${r} : ${x.error}`);
   }
   etat.items.splice(i, 1);
@@ -435,7 +446,7 @@ declencheursRouter.get("/journal", async (_req: Request, res: Response) => {
     for (const r of ["facebook", "tiktok"] as const) {
       const id = d.zernio[r];
       if (!id) continue;
-      const x = await zernioRequest<{ logs?: Array<Record<string, unknown>> }>("GET", `/v1/comment-automations/${encodeURIComponent(id)}/logs?limit=10`);
+      const x = await avecMarque(asMarque(d.marque), () => zernioRequest<{ logs?: Array<Record<string, unknown>> }>("GET", `/v1/comment-automations/${encodeURIComponent(id)}/logs?limit=10`));
       if (!x.ok) continue;
       for (const l of x.data?.logs ?? []) {
         entrees.push({ t: Date.parse(String(l.createdAt ?? "")) || 0, reseau: r, declencheur: d.nom, qui: String(l.commenterName ?? l.commenterUsername ?? "Quelqu'un"), texte: String(l.commentText ?? ""), statut: String(l.status ?? ""), erreur: l.error ? String(l.error) : undefined });

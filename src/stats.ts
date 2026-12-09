@@ -18,7 +18,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isZernioConfigured, listAccounts, dailyMetrics, type ZernioAccount } from "./zernio.js";
+import { isZernioConfigured, comptesDeMarque, dailyMetrics, type ZernioAccount } from "./zernio.js";
 
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(process.cwd(), "auth_info");
 const STATS_FILE = path.join(AUTH_DIR, "social_stats.json");
@@ -150,7 +150,8 @@ export async function collectNow(): Promise<{ ok: boolean; accounts: number; day
   }
 
   // --- 2. Abonnes actuels, par compte connecte ---
-  const accounts = await listAccounts();
+  // Seulement Delivrou : les comptes IbraDev du meme Zernio ne doivent pas ecraser ses chiffres.
+  const accounts = await comptesDeMarque("delivrou");
   if (!accounts.ok) {
     const error = accounts.error;
     data.lastRun = { at: Date.now(), ok: false, error, accounts: 0, days };
