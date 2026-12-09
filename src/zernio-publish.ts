@@ -10,7 +10,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { avecMarque, comptesDeMarque, zernioRequest, type Marque, type ZernioAccount } from "./zernio.js";
+import { avecMarque, marqueActive, comptesDeMarque, zernioRequest, type Marque, type ZernioAccount } from "./zernio.js";
 
 const AUTH_DIR = process.env.WHATSAPP_AUTH_DIR || path.join(process.cwd(), "auth_info");
 const QG_DIR = path.join(AUTH_DIR, "qg");
@@ -95,7 +95,7 @@ async function televerser(full: string): Promise<{ ok: true; url: string; mime: 
   return { ok: true, url: publicUrl, mime };
 }
 
-async function trouverCompte(plateforme: string, marque: Marque = "delivrou"): Promise<{ ok: true; compte: ZernioAccount } | { ok: false; erreur: string }> {
+async function trouverCompte(plateforme: string, marque: Marque = marqueActive()): Promise<{ ok: true; compte: ZernioAccount } | { ok: false; erreur: string }> {
   const r = await comptesDeMarque(marque, plateforme);
   if (!r.ok) return { ok: false, erreur: r.error };
   const candidats = r.data;
@@ -106,7 +106,7 @@ async function trouverCompte(plateforme: string, marque: Marque = "delivrou"): P
 /** Verifie la demande et renvoie un message d'erreur, ou null si tout est bon. */
 export function verifierDemande(d: DemandeProgrammation, maintenant = Date.now()): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date) || !/^\d{2}:\d{2}$/.test(d.heure)) return "Date ou heure illisible.";
-  const quand = instantUtc(d.date, d.heure, d.marque);
+  const quand = instantUtc(d.date, d.heure, d.marque ?? marqueActive());
   if (!Number.isFinite(quand)) return "Date ou heure illisible.";
   if (quand < maintenant + MIN_LEAD_MS) return "L'heure est deja passee (ou dans moins de 5 minutes) : Zernio publierait tout de suite. Reportez le post d'abord.";
   if (!Array.isArray(d.reseaux) || d.reseaux.length === 0) return "Aucun reseau choisi.";
@@ -156,8 +156,8 @@ async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<Re
     content: texte,
     mediaItems: medias.map((m) => ({ type: m.mime.startsWith("video/") ? "video" : "image", url: m.url })),
     platforms: [{ platform: plateforme, accountId: compte.compte.id, ...(reseau === "story" ? { platformSpecificData: { contentType: "story" } } : {}) }],
-    scheduledFor: new Date(instantUtc(d.date, d.heure, d.marque)).toISOString(),
-    timezone: FUSEAU[d.marque ?? "delivrou"],
+    scheduledFor: new Date(instantUtc(d.date, d.heure, d.marque ?? marqueActive())).toISOString(),
+    timezone: FUSEAU[d.marque ?? marqueActive()],
     metadata: { qgId: d.id, qgReseau: reseau },
   };
   if (reseau === "tt") {
@@ -178,7 +178,7 @@ async function programmerUn(d: DemandeProgrammation, reseau: Reseau): Promise<Re
 
 export async function programmer(d: DemandeProgrammation): Promise<ResultatReseau[]> {
   const out: ResultatReseau[] = [];
-  for (const reseau of d.reseaux) out.push(await avecMarque(d.marque ?? "delivrou", () => programmerUn(d, reseau)));
+  for (const reseau of d.reseaux) out.push(await avecMarque(d.marque ?? marqueActive(), () => programmerUn(d, reseau)));
   return out;
 }
 
