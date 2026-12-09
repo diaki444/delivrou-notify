@@ -198,6 +198,13 @@ function valider(b: unknown, existant?: Declencheur): { ok: true; d: Declencheur
   return { ok: true, d };
 }
 
+/** Le mot-clé actif de la marque que contient ce texte, s'il y en a un (nom + réponse publique). */
+export function regleDe(marque: Marque, texte: string): { nom: string; reponsePublique: string; tiktok: boolean } | null {
+  charger();
+  const d = etat.items.find((x) => x.actif && asMarque(x.marque) === marque && correspond(x, texte));
+  return d ? { nom: d.nom, reponsePublique: d.reponsePublique, tiktok: d.reseaux.tiktok } : null;
+}
+
 /** Teste si un texte contient un mot-clé actif de la marque (Zernio y répond déjà). */
 export function motsClesActifs(marque: Marque): (texte: string) => boolean {
   charger();
